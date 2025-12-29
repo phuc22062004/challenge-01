@@ -6,20 +6,87 @@ import "./ExampleExternalContract.sol";
 
 contract Staker {
     ExampleExternalContract public exampleExternalContract;
+    mapping (address user => uint256 balance) public balances;
+    uint256 public constant THRESHOLD = 1 ether;
+    uint256 public immutable DEADLINE;
+    bool openForWithdraw;
+    error StakerThresholdNotReached();
+    error StakerThresholdReached();
+    error StakerDeadlineNotReached();
+    error StakerWithdrawFailed();
+    error StakerAlreadyExecuted();
+    event Stake(address indexed user, uint256 value);
+
+
+
+    modifier canWithdraw() {
+        if (!openForWithdraw) {
+            revert StakerThresholdReached();
+        }
+        _;
+    }
+
+    modifier checkThreshold() {
+        _;
+        if(address(this).balance >= THRESHOLD) {
+             openForWithdraw = false;
+        }
+        else {
+            openForWithdraw = true;
+        }  
+    }
+    
+    modifier notCompleted() {
+        if (exampleExternalContract.completed()) {
+            revert StakerAlreadyExecuted();
+        }
+        _;
+    }
+
 
     constructor(address exampleExternalContractAddress) {
         exampleExternalContract = ExampleExternalContract(exampleExternalContractAddress);
+        DEADLINE = block.timestamp + 72 hours;
     }
 
-    // Collect funds in a payable `stake()` function and track individual `balances` with a mapping:
-    // (Make sure to add a `Stake(address,uint256)` event and emit it for the frontend `All Stakings` tab to display)
+    receive() external payable {
+        stake();
+    }
 
-    // After some `deadline` allow anyone to call an `execute()` function
-    // If the deadline has passed and the threshold is met, it should call `exampleExternalContract.complete{value: address(this).balance}()`
 
-    // If the `threshold` was not met, allow everyone to call a `withdraw()` function to withdraw their balance
 
-    // Add a `timeLeft()` view function that returns the time left before the deadline for the frontend
+    function withdraw() public notCompleted canWithdraw {
+        uint256 amount = balances[msg.sender];
+        balances[msg.sender] = 0;
+        (bool success, ) = msg.sender.call{value: amount}("");
+       if (!success) {
+            revert StakerWithdrawFailed();
+        }
+    }
 
-    // Add the `receive()` special function that receives eth and calls stake()
+    function timeLeft() public view returns (uint256) {
+        if(block.timestamp >= DEADLINE) {
+            return 0;
+        }
+        return DEADLINE - block.timestamp;
+    }
+    function stake() public payable notCompleted checkThreshold {
+        require(msg.value > 0, "stake value > 0");
+        balances[msg.sender] += msg.value;
+        emit Stake(msg.sender, msg.value);
+    }
+
+     function execute() public notCompleted {
+        if(block.timestamp < DEADLINE) {
+            revert StakerDeadlineNotReached();
+        }
+
+        if(address(this).balance >= THRESHOLD) {
+            openForWithdraw = false;
+            exampleExternalContract.complete{value: address(this).balance}();
+        } else {
+            openForWithdraw = true;
+        }
+
+     }
 }
